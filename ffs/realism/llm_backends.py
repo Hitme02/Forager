@@ -12,7 +12,7 @@ Backends share one interface (`__call__(prompt) -> str`, plus `batch(prompts) ->
 - `OllamaBackend`   -- a local model served by Ollama over HTTP (Metal-accelerated on this
   Mac). The preferred local backend: no Python ML stack to build, works on any Python. Its
   `batch()` fires the W decisions as CONCURRENT requests, which Ollama continuous-batches on
-  the GPU -- the PAGP point: data-parallel inference across the worker pool.
+  the GPU: data-parallel inference across the worker pool.
 - `HFLocalBackend`  -- a small Hugging Face `transformers` model on MPS/CPU; `batch()` is one
   padded forward pass (true batched GPU inference). Used when `transformers` is installed.
 - `HFApiBackend`    -- the Hugging Face serverless Inference API over HTTPS (needs HF_TOKEN).

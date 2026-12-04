@@ -5,7 +5,7 @@ Where PyTorch parallelises SIMD-style *across* episodes (one tensor lane per epi
 fused kernel per tick), this maps **one CUDA thread to one whole episode**: each thread runs
 the entire tick loop for its episode in registers/local memory, and thousands of threads run
 concurrently across the GPU's SMs. This is the canonical "embarrassingly parallel Monte-Carlo
-on CUDA" pattern and is what a PAGP Unit-III/V hand-written-kernel deliverable looks like.
+on CUDA" pattern.
 
 Runs on any NVIDIA GPU (including Google Colab's T4 -- see `COLAB.md`). It is validated on
 machines without a GPU via Numba's CUDA simulator (`NUMBA_ENABLE_CUDASIM=1`), which executes

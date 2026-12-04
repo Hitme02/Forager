@@ -182,7 +182,7 @@ def test_llm_brain_falls_back_to_scripted_on_bad_reply():
 
 
 # --------------------------------------------------------------------------- #
-# Live PAGP demo (scripted path -- no model, no Ollama, no network)
+# Live demo (scripted path -- no model, no Ollama, no network)
 # --------------------------------------------------------------------------- #
 def test_make_backend_scripted_is_none():
     from ffs.realism.llm_backends import make_backend
