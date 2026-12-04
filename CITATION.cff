@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: If you use this code, please cite the paper.
+title: Forager
+type: software
+repository-code: https://github.com/Hitme02/Forager
+authors:
+  - {given-names: Manas, family-names: M. N.}
+  - {given-names: Chhavi, family-names: Pareek}
+  - {given-names: Hitarth, family-names: Mehra}
+  - {given-names: Chetan M., family-names: Patil}
+preferred-citation:
+  type: conference-paper
+  title: "Knowing When to Walk Away: Foraging-Based Frontier Scheduling for Parallel Autonomous Penetration-Testing Agents"
+  authors:
+    - {given-names: Manas, family-names: M. N.}
+    - {given-names: Chhavi, family-names: Pareek}
+    - {given-names: Hitarth, family-names: Mehra}
+    - {given-names: Chetan M., family-names: Patil}
+  collection-title: Applications and Techniques in Information Security (ATIS 2026)
+  year: 2026
+  status: in-press

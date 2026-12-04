@@ -1,7 +1,6 @@
-"""Live PAGP demo: a parallel pool of LLM agents foraging a sandbox range under GuardedMVT.
+"""Live demo: a parallel pool of LLM agents foraging a sandbox range under GuardedMVT.
 
-This is the show-the-teacher demo. It foregrounds the PAGP (parallel architecture & GPU)
-story and builds the security application on top of it:
+It shows three layers of parallelism at work:
 
   1. TASK PARALLELISM.  W pentest agents forage the range *in parallel*. The GuardedMVT
      scheduler is the parallel load balancer: it watches each worker's return and MIGRATES a
@@ -20,7 +19,7 @@ story and builds the security application on top of it:
 The LLM only ever chooses among the four bounded, non-weaponised actions the harness exposes
 (probe / enumerate / attempt_access / collect); an invalid reply falls back to the scripted
 tactic, and isolation is asserted before every action. With no model available the demo still
-runs (scripted brain), so it never fails in front of an audience.
+runs (scripted brain).
 
 Run:  python -m ffs.realism.demo_llm            # auto-detect a local model, else scripted
       python -m ffs.realism.demo_llm --backend hf-local --model Qwen/Qwen2.5-0.5B-Instruct
@@ -116,7 +115,7 @@ def run_demo(backend, *, n_services=8, workers=4, switch_cost=4, sigma=1.0,
             f"(recon prior {choice.prior_score:5.1f})")
 
     def decide(prompts):
-        """One batched model call for all working workers' decisions (the PAGP step)."""
+        """One batched model call for all working workers' decisions."""
         if backend is None:
             return [None] * len(prompts)
         try:
@@ -208,7 +207,7 @@ def benchmark_batched_inference(backend, workers=4, reps=5) -> None:
         for p in prompts:
             backend(p)
     t_seq = (time.perf_counter() - t0) / reps
-    print(f"\n=== PAGP: GPU-batched inference across the {workers}-agent pool ===")
+    print(f"\n=== GPU-batched inference across the {workers}-agent pool ===")
     print(f"  {workers} decisions, batched (1 GPU forward pass): {t_batched*1e3:7.1f} ms")
     print(f"  {workers} decisions, sequential (W passes):        {t_seq*1e3:7.1f} ms")
     if t_batched > 0:
@@ -243,7 +242,7 @@ def _python_engine_eps_per_s(n_episodes: int = 120) -> float:
 
 
 def benchmark_gpu_simulator(n_episodes: int = 50000) -> None:
-    """The heavy PAGP artifact: the GPU batch Monte-Carlo that tunes this scheduler.
+    """The GPU batch Monte-Carlo that tunes this scheduler.
 
     Tuning GuardedMVT (the crossover, budget_cap, hysteresis) needs thousands of foraging
     episodes -- embarrassingly parallel. `ffs/gpu/batch_sim.py` runs them as tensor ops, one
@@ -262,7 +261,7 @@ def benchmark_gpu_simulator(n_episodes: int = 50000) -> None:
     t = time.perf_counter(); simulate(pol, cfg, device=gpu, seed=1); tg = time.perf_counter() - t
     gpu_rate = n_episodes / tg
     py_rate = _python_engine_eps_per_s()
-    print("\n=== PAGP: GPU batch Monte-Carlo that tunes the scheduler ===")
+    print("\n=== GPU batch Monte-Carlo that tunes the scheduler ===")
     print(f"  GPU ({gpu}, SIMD across episodes): {gpu_rate:12,.0f} episodes/s")
     print(f"  per-episode discrete-event engine: {py_rate:12,.0f} episodes/s")
     if py_rate > 0:
@@ -272,7 +271,7 @@ def benchmark_gpu_simulator(n_episodes: int = 50000) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Live PAGP demo: parallel LLM agents + GuardedMVT")
+    ap = argparse.ArgumentParser(description="Live demo: parallel LLM agents + GuardedMVT")
     ap.add_argument("--backend", default="auto",
                     choices=["auto", "ollama", "hf-local", "hf-api", "scripted"])
     ap.add_argument("--model", default="Qwen/Qwen2.5-0.5B-Instruct",
