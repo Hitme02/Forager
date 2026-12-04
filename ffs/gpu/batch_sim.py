@@ -1,6 +1,6 @@
 """GPU-parallel batch Monte-Carlo simulator for foraging-based frontier scheduling.
 
-PAGP core artifact (Units III & V). The abstract foraging model is pure arithmetic, and the
+The abstract foraging model is pure arithmetic, and the
 thousands of independent episodes a heterogeneity sweep needs are embarrassingly parallel.
 This runs ``B`` episodes x ``W`` workers entirely as PyTorch tensor ops, so the whole sweep
 executes in lockstep on the GPU (MPS on Apple Silicon, CUDA on NVIDIA) with no Python loop

@@ -1,15 +1,30 @@
+# Private working files, wherever they sit
+local/
+
+# Python
 .venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Scratch outputs (the data behind the paper is kept: see results/README.md)
+*.log
 results/*.csv
 results/*.png
 results/*.json
-.DS_Store
-*.log
+!results/ablation_*.csv
+!results/ablations.png
+!results/nasim_sweep.csv
+
 # LaTeX build artefacts
 *.aux
 *.out
 *.fls
 *.fdb_latexmk
 *.synctex.gz
+
+# Deck build output
+demo/web/node_modules/
+demo/web/dist/
+
+.DS_Store

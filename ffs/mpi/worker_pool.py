@@ -1,4 +1,4 @@
-"""Distributed MVT-sweep via an MPI master-worker pool (PAGP Units II & IV).
+"""Distributed MVT-sweep via an MPI master-worker pool.
 
 The heterogeneity sweep runs thousands of independent scheduler episodes -- a natural fit for
 distributed-memory parallelism. This implements a classic **manager-worker pool** over MPI:
@@ -11,9 +11,9 @@ distributed-memory parallelism. This implements a classic **manager-worker pool*
 This is **dynamic load balancing** by work-pulling: a worker that finishes a cheap chunk
 immediately asks for another, so uneven episode durations even out across ranks without any
 static partitioning -- the same give-work-to-where-it-is-most-productive principle the MVT
-abandonment rule embodies at the branch level, here realised across processes. It exercises
-MPI point-to-point messaging (`send`/`recv` with `ANY_SOURCE`/tags) and decomposition/mapping
-(Unit IV), on real OS processes with no shared memory (Unit II).
+abandonment rule embodies at the branch level, here realised across processes. It uses
+MPI point-to-point messaging (`send`/`recv` with `ANY_SOURCE`/tags) between real OS processes
+with no shared memory.
 
 Run it:
     mpirun -np 8 python -m ffs.mpi.worker_pool              # 1 manager + 7 workers

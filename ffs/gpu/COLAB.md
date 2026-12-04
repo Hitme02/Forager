@@ -69,7 +69,7 @@ print(f"{cfg.n_episodes:,} episodes in {dt:.2f}s = {cfg.n_episodes/dt:,.0f} epis
 
 On a T4 this should do on the order of 10^6 episodes/second — each of the GPU's thousands of
 threads runs one complete episode concurrently. Compare to ~600 episodes/s for the sequential
-Python engine: that is the PAGP speed-up the kernel buys.
+Python engine: that is the speed-up the kernel buys.
 
 ## Notes
 - `n_workers` must be ≤ `MAXW` (32) — local arrays in the kernel are fixed-size.
