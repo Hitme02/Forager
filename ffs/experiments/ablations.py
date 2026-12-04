@@ -8,7 +8,7 @@ Each ablation doubles as a research question / threat-to-validity test from the 
                      discontinuously, violating the smooth-concavity MVT assumes.)
   3. r_window      : robustness of MVT to the R-estimator's memory (non-stationary R).
   4. scaling       : worker-count scaling -- time-to-objective and load balance
-                     (utilisation), the PAGP parallel-scaling study.
+                     (utilisation).
 
 All comparisons are at equal compute budget, with the fixed-timeout baseline TUNED per
 configuration (fairness). Default heterogeneity is held high (sigma=0.9), the regime where

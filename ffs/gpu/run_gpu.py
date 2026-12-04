@@ -1,4 +1,4 @@
-"""GPU-accelerated heterogeneity sweep + throughput benchmark (PAGP Units III & V).
+"""GPU-accelerated heterogeneity sweep + throughput benchmark.
 
 Runs the whole MVT-vs-fixed heterogeneity sweep as GPU-parallel batch Monte-Carlo, so what
 took the sequential Python engine minutes finishes in a second or two, and reports the

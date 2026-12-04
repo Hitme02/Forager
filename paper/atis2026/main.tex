@@ -87,7 +87,7 @@ computing \and GPU acceleration.}
 \label{sec:intro}
 
 Automated penetration-testing agents are no longer run one at a time. Planners built
-on reinforcement learning~\cite{schwartz2019autonomous,hu2020automated}, and more
+on reinforcement learning, such as those of Schwartz and Kurniawati~\cite{schwartz2019autonomous} and Hu et al.~\cite{hu2020automated}, and more
 recently agents driven by large language models~\cite{deng2024pentestgpt}, are run as
 a pool that searches a target together, each agent on one branch at a time. Running $W$ of them at once turns a slow depth-first crawl into a broad sweep,
 but it also raises a
@@ -135,17 +135,17 @@ five local LLM agents and under prompt injection
 \section{Background and Related Work}
 \label{sec:related}
 
-\paragraph{Automated and autonomous penetration testing.}
+\paragraph{Automated and Autonomous Penetration Testing.}
 Attack planning has been cast as a POMDP~\cite{sarraute2012pomdp} and, at larger scale,
 as reinforcement learning over abstract network
-models~\cite{schwartz2019autonomous,hu2020automated,ghanem2020reinforcement}, with
+models by Schwartz and Kurniawati~\cite{schwartz2019autonomous}, Hu et al.~\cite{hu2020automated} and Ghanem and Chen~\cite{ghanem2020reinforcement}, with
 NASim~\cite{nasim2019} and CyberBattleSim~\cite{cyberbattlesim2021} as the usual
 testbeds. More recent work drives tool-using LLM agents through real exploitation
 steps~\cite{deng2024pentestgpt}, all about the policy inside one engagement. The parallel question we study
 sits beside that and is mostly untouched, which is when a pool of agents on different
 branches should give up and migrate.
 
-\paragraph{Bandits and index policies.}
+\paragraph{Bandits and Index Policies.}
 Effort allocation among uncertain options is the domain of multi-armed
 bandits~\cite{auer2002finite}, with Gittins indices~\cite{gittins1979bandit} and
 restless bandits~\cite{whittle1988restless} addressing arms whose state evolves while
@@ -157,7 +157,7 @@ through the median stopping rule~\cite{golovin2017vizier} or asynchronous succes
 halving (ASHA)~\cite{li2020asha} over a pool of parallel workers; we adapt both to branches
 and tune them per scenario as early-stopping comparators.
 
-\paragraph{Optimal and information foraging.}
+\paragraph{Optimal and Information Foraging.}
 MVT~\cite{charnov1976optimal} and foraging theory~\cite{stephens1986foraging} are
 established in behavioural ecology, and Pirolli and Card adapted the patch model to human
 information seeking as information foraging~\cite{pirolli1999information}.
@@ -166,7 +166,7 @@ information seeking as information foraging~\cite{pirolli1999information}.
 \section{Problem Formulation and Foraging Model}
 \label{sec:model}
 
-\paragraph{Branches as patches.}
+\paragraph{Branches as Patches.}
 An attack surface is a set of $N$ branches. Working branch $i$ for a total of $c$
 units of compute returns expected cumulative \emph{validated progress}
 \begin{equation}
@@ -182,14 +182,14 @@ $g_i'(c)$; a \emph{bursty} variant realises this mean as Bernoulli increments of
 magnitude $g_i'(c)/p$ with probability $p$, modelling a single exploit that
 discontinuously advances a branch and violates smooth concavity.
 
-\paragraph{Heterogeneity as the single variable we turn.}
+\paragraph{Heterogeneity as the Single Variable We Turn.}
 Branch richness is drawn from a log-normal law, $A_i = \exp(\mu + \sigma Z_i)$ with
 $Z_i\sim\mathcal{N}(0,1)$ and $\mu = \log(\text{mean}_A) - \sigma^2/2$, so that the
 \emph{mean} richness stays put as $\sigma$ grows. Time constants are tied in part to richness, so a
 rich branch also matures more slowly, and no single fixed timeout can be right for a
 rich branch and a poor one at the same time.
 
-\paragraph{Economics and the goal.}
+\paragraph{Economics and the Goal.}
 Leaving a branch and re-establishing reconnaissance costs a \emph{switch cost} $s$, the
 forager's travel time. With $W$ parallel workers, each tick advances the clock by one and
 spends up to $W$ units of compute; a switching worker spends compute but yields nothing.
@@ -197,7 +197,7 @@ The \emph{coverage} goal is met when pooled realised progress reaches a target f
 the total available. For this objective, minimising time-to-objective is equivalent to
 maximising the average intake rate, which MVT optimises.
 
-\paragraph{The leaving rule.}
+\paragraph{The Leaving Rule.}
 A worker keeps going while $g_i'(c) > \RR$ and leaves when $g_i'(c) \le \RR$, with $\RR$
 the rate the rest of the frontier would pay once the switch cost $s$ is netted out.
 
@@ -205,7 +205,7 @@ the rate the rest of the frontier would pay once the switch cost $s$ is netted o
 \section{Method: Foraging-Based Frontier Scheduling}
 \label{sec:method}
 
-\subsection{An agent-agnostic scheduler and its seam}
+\subsection{An Agent-Agnostic Scheduler and Its Seam}
 The engine owns
 all mechanics, accounting, the frontier-rate estimate, and the termination test,
 identically for every policy; a policy determines only two operations,
@@ -214,7 +214,7 @@ only a branch with a \texttt{work\_one()} primitive, a reconnaissance prior, and
 accumulated compute, so one engine drives the abstract model, the network simulator, and
 the live harness without modification.
 
-\subsection{The policies we compare}
+\subsection{The Policies We Compare}
 To isolate the abandonment rule, branch \emph{selection} is held constant across the core
 policies: the available branch with the highest reconnaissance prior is entered. The
 compared policies are \textbf{FixedTimeout} (abandon after a fixed per-branch budget; the
@@ -226,7 +226,7 @@ branch's estimated current rate with switch hysteresis; the restless-bandit comp
 \textbf{Median} stopping and \textbf{ASHA} (Section~\ref{sec:related}), and \textbf{MVT}
 (the proposed rule).
 
-\subsection{Estimating the two rates}
+\subsection{Estimating the Two Rates}
 Two noisy, non-stationary quantities must be estimated online. The marginal rate
 $\gprime$ is obtained from one of three estimators. \textbf{Recent-slope} is an
 exponentially weighted moving average of realised per-compute gains. \textbf{Bayesian}
@@ -253,7 +253,7 @@ a fixed $k$-tick window, so the ramp-aware form keeps the entry phase open until
 with non-zero gain and sets $\RR = Y_k/(T_k+s)$ from their yield $Y_k$ and elapsed ticks
 $T_k$; with every tick productive it equals Eq.~\eqref{eq:R}.
 
-\subsection{GuardedMVT: knowing where the rule holds}
+\subsection{GuardedMVT: Knowing Where the Rule Holds}
 \label{sec:guarded}
 MVT's rule is valid only where branch return genuinely diminishes. On a constant-hazard
 branch (for example brute-forcing a single host, where each attempt is equiprobable and
@@ -281,7 +281,7 @@ $\kappa$ the ticks since the last gain, and $n_{\min}$, $f_p$, $f_d$, $h$, $b$ a
 \textit{min\_samples}, the peak floor, \textit{decline\_frac}, the hysteresis and
 \textit{budget\_cap}.
 
-\paragraph{Learned and dynamic thresholds.}
+\paragraph{Learned and Dynamic Thresholds.}
 The \emph{learned} variant keeps the best
 of $300$ random threshold vectors by worst-case ratio to a scenario-tuned timeout over both
 regimes and $\sigma\in\{0.6,1.2\}$, on $20$ training seeds disjoint from evaluation. The
@@ -317,7 +317,7 @@ driver behind every table and figure are available at
 \url{https://github.com/Hitme02/Forager} (Python 3.14, NumPy 2.5, SciPy 1.18,
 PyTorch 2.14, NASim 0.12).
 
-\paragraph{Parallel and GPU implementation.}\label{sec:parallel}
+\paragraph{Parallel and GPU Implementation.}\label{sec:parallel}
 GuardedMVT's migration of workers off stalling branches balances load at the branch level.
 Sweeps run as batched PyTorch~\cite{paszke2019pytorch} tensor operations on MPS or CUDA
 (about $1.5\times10^{5}$ episodes per second on a 10-core Apple M4, $130\times$ the sequential
@@ -328,7 +328,7 @@ mpi4py~\cite{dalcin2011mpi4py} ($4.7\times$ throughput on seven workers).
 \section{Results}
 \label{sec:results}
 
-\subsection{The headline pattern on the controlled testbed}
+\subsection{The Headline Pattern on the Controlled Testbed}
 \label{sec:res-sweep}
 
 \begin{table}[t]
@@ -384,7 +384,7 @@ large increments, recent-slope MVT's solve rate falls to $0.25$ at hit probabili
 misreading depletion, whereas the adaptive estimator preserves full solve rate and stable
 time-to-objective.
 
-\subsection{External validity I: the transfer boundary on a network simulator}
+\subsection{External Validity I: The Transfer Boundary on a Network Simulator}
 \label{sec:res-nasim}
 
 We ran the same scheduler over NASim~\cite{nasim2019} episodes (12 seeds) with a
@@ -396,7 +396,7 @@ $100\%$ solved) but is slower still, since NASim is only a \emph{mild} constant 
 plain MVT already solves and the guard's budget commitment is overhead against a collapse
 that never occurs.
 
-\subsection{External validity II: a live agent harness (Tier B)}
+\subsection{External Validity II: A Live Agent Harness (Tier B)}
 \label{sec:res-tierb}
 
 The simulator is replaced by a live, tool-executing agent harness over a sealed-off
@@ -440,7 +440,7 @@ faster than the tuned timeout under diminishing value that also solves every
 constant-hazard episode at every $\sigma$, at a $57\%$ premium over the constant-tuned
 timeout there.
 
-\subsection{Sensitivity, learned thresholds and a dynamic budget}
+\subsection{Sensitivity, Learned Thresholds and a Dynamic Budget}
 \label{sec:res-thresh}
 
 Moving each relative threshold over five or six values around its default changes time-to-objective by at most $6.6\%$ (testbed, $\sigma=0.9$) and $4.5\%$
@@ -458,7 +458,7 @@ and the $t{=}60$ timeout solve all nine, and the dynamic budget is faster in eac
 access cost the static default solves $70\%$, the learned set $15\%$, and the best-for-both
 timeout $45\%$.
 
-\subsection{LLM agents and a containerised range}
+\subsection{LLM Agents and a Containerised Range}
 \label{sec:res-llm}
 
 \begin{table}[t]

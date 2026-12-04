@@ -1,4 +1,4 @@
-"""Minimal, clean agent harness for Tier B -- independent of any internship/NDA code.
+"""Minimal agent harness for Tier B.
 
 The harness is the only thing that touches the range. It exposes a **bounded, fixed menu**
 of standard, non-weaponised actions and enforces sandbox isolation before every one of them.

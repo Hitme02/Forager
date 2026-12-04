@@ -21,7 +21,7 @@ from **observed service state** (`ProgressLedger`), never from anything the agen
 | `run_tierb.py` | the experiment: diminishing sweep, constant sweep, burstiness study; `--live` for the gated flag run |
 | `../../docker/` | the deliberately-vulnerable, isolated fixture range (compose + fixture service) |
 
-## Results (`results/tierb.png`, `results/tierb_*.csv`)
+## Results (`results/cr/tierb_*.csv`)
 
 1. **Diminishing-value regime — the advantage transfers.** Coverage objective over a
    heterogeneous range whose services yield a *concave* collection stream. MVT's
@@ -31,8 +31,8 @@ from **observed service state** (`ProgressLedger`), never from anything the agen
 
 2. **Constant-hazard regime — the transfer boundary.** When access is a *memoryless*
    foothold (uniform value, no diminishing signal), the marginal-rate signal is
-   uninformative, and plain MVT abandons every service before the hazard pays off: its
-   **solve-rate collapses to 0**. This is the same boundary found in NASim — foraging-optimal
+   uninformative: plain MVT never gathers enough informative events to decide, so its workers
+   stay on exhausted services and its **solve-rate collapses to 0**. This is the same boundary found in NASim — foraging-optimal
    stopping needs diminishing **value**, not merely a hard target.
 
 3. **GuardedMVT — turning the boundary into a design win.** `scheduler.policies.GuardedMVT`
@@ -54,10 +54,9 @@ from **observed service state** (`ProgressLedger`), never from anything the agen
    burstiness-**adaptive** estimator (and GuardedMVT on top of it) recover the loss
    (183 → ~109 ticks at `burst_p = 0.1`). The smooth-concavity threat and its fix reproduce live.
 
-## Live PAGP demo (`ffs/realism/demo_llm.py`)
+## Live demo (`ffs/realism/demo_llm.py`)
 
-A narrated demo built for showing the course (PAGP, CS372IA): it foregrounds the parallelism
-and builds the security application on top.
+A narrated run of the pool, agent by agent.
 
 ```bash
 python -m ffs.realism.demo_llm                 # auto: Ollama if serving, else scripted
@@ -65,7 +64,7 @@ python -m ffs.realism.demo_llm --backend ollama --model llama3.1:8b
 python -m ffs.realism.demo_llm --backend scripted   # no LLM, always runs
 ```
 
-It shows three PAGP layers in one run:
+It shows three layers of parallelism in one run:
 
 1. **Task parallelism** — *W* pentest agents forage the range in parallel; GuardedMVT is the
    load balancer, **migrating** a worker off a depleting branch onto a fresher one. A real
@@ -79,7 +78,7 @@ It shows three PAGP layers in one run:
 3. **Distributed** — a pointer to the MPI worker pool (`ffs/mpi/worker_pool.py`).
 
 The LLM is optional: with no model (or `--backend scripted`) the demo runs on the scripted
-brain and still captures the flag, so it never fails in front of an audience. Ollama is an
+brain and still captures the flag. Ollama is an
 external, optional dependency (not in `requirements.txt`); any served model works.
 
 ## Safety and authorisation — read before using `--live`
@@ -103,8 +102,6 @@ enforces this rather than trusting it:
 - **Grounded progress only.** A milestone scores only when its evidence predicate holds
   against observed state — a validity requirement (MVT must not optimise a hallucinated
   signal) and a safety one.
-- **Independent of any internship/NDA code.** This harness is a minimal, clean, self-contained
-  research instrument.
 
 ## Running it
 
