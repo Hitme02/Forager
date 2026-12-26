@@ -101,7 +101,7 @@ pip install -r requirements.txt
 
 pytest -q                                              # test suite
 python -m ffs.realism.demo_llm --backend scripted      # watch four agents forage a mock network
-sh demo/present.sh                                     # interactive talk on http://127.0.0.1:8780
+./run.sh                                               # interactive talks, opens http://127.0.0.1:8780/pagp
 ```
 
 The paper used Python 3.14. `mpi4py` needs a system MPI (for example `brew install open-mpi`), and the
@@ -134,7 +134,7 @@ ffs/              the Python package
   mpi/            distributed worker pool
 results/          per-seed data and statistics behind the paper
 docker/           isolated container range
-demo/             the interactive conference talk
+demo/             the interactive talks: the conference talk and the PAGP course talk
 docs/             demo video and images
 tests/            test suite
 ```

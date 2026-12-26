@@ -1,13 +1,27 @@
-# Interactive talk
+# Interactive talks
 
-The ATIS 2026 presentation: an animated walk through the paper, with a live playground that runs the
-real scheduler. [Watch the recording](../docs/forager-demo.mp4).
+Two animated talks share one deck and one server:
+
+- **The ATIS 2026 presentation** at `/`: a walk through the paper, with a live playground that runs
+  the real scheduler. [Watch the recording](../docs/forager-demo.mp4).
+- **The PAGP (CS372IA) course talk** at `/pagp`: how the testing runs in parallel, on the GPU (PyTorch
+  tensors and a hand-written Numba CUDA kernel) and across processes with MPI. It ends with a replay
+  of one recorded attack as a dashboard, and the MPI manager-worker conversation.
 
 ## Run it
 
+From the repository root, one command sets up what is missing, builds the deck, starts the server and
+opens the browser (needs Python 3 and Node 18+):
+
 ```sh
-sh demo/present.sh        # builds once (needs Node 18+), then serves http://127.0.0.1:8780
+./run.sh          # the course talk, http://127.0.0.1:8780/pagp
+./run.sh atis     # the conference talk, http://127.0.0.1:8780/
 ```
+
+The first run installs the Python packages into `.venv` and the deck's packages, which takes a few
+minutes. The numbers on the course talk's GPU and MPI screens come from `demo/pagp_bench.py`
+(`web/public/data/pagp.json`), measured on the laptop the talk was built on; re-run it to measure
+yours: `.venv/bin/python demo/pagp_bench.py` (about 3 minutes, `--skip-mpi` without `mpirun`).
 
 Press `F` for fullscreen and use the arrow keys. The light at the top right shows the mode:
 
