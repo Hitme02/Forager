@@ -14,7 +14,6 @@
 </p>
 
 <p align="center">
-  <a href="paper/atis2026/main.pdf"><b>Paper</b></a> &nbsp;·&nbsp;
   <a href="docs/forager-demo.mp4"><b>Demo video</b></a> &nbsp;·&nbsp;
   <a href="#results"><b>Results</b></a> &nbsp;·&nbsp;
   <a href="#reproduce-the-paper"><b>Reproduce</b></a> &nbsp;·&nbsp;
@@ -134,7 +133,6 @@ ffs/              the Python package
   gpu/            batched GPU simulator
   mpi/            distributed worker pool
 results/          per-seed data and statistics behind the paper
-paper/            LaTeX source and PDF
 docker/           isolated container range
 demo/             the interactive conference talk
 docs/             demo video and images

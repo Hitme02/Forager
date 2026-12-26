@@ -1,6 +1,9 @@
 # Private working files, wherever they sit
 local/
 
+# The paper itself is published in the Springer proceedings, not here
+paper/
+
 # Python
 .venv/
 __pycache__/

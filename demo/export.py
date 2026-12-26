@@ -147,6 +147,9 @@ def range0() -> dict:
 
 
 def check_against_paper(r: dict) -> None:
+    if not PAPER.exists():  # the paper source is not in the public repository
+        print(f"skipped the check against {PAPER.relative_to(ROOT)}: not in this checkout")
+        return
     tex = PAPER.read_text()
     rb = {p["key"]: p for p in r["robust"]["policies"]}
     want = {
