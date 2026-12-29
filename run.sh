@@ -59,5 +59,8 @@ fi
   done
 ) &
 
+# The API key (GEMINI_API_KEY) for the live-LLM dashboard, if a .env is present.
+[ -f .env ] && { set -a; . ./.env; set +a; }
+
 echo "Serving $URL  (Ctrl+C to stop)"
 exec .venv/bin/python demo/server.py

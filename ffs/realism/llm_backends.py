@@ -42,6 +42,35 @@ SYSTEM_PROMPT = (
 
 _DEFAULT_MODEL = "Qwen/Qwen2.5-0.5B-Instruct"
 _OLLAMA_HOST = "http://localhost:11434"
+_OLLAMA_MODEL = "qwen2.5:7b"    # follows the four-step method; the 1.5b model never tries to log in
+
+
+def _start_ollama() -> None:
+    """Start the local Ollama server if it is installed but not running, and wait until it answers."""
+    import shutil
+    import subprocess
+    import time
+
+    import requests
+
+    def up() -> bool:
+        try:
+            return requests.get(f"{_OLLAMA_HOST}/api/version", timeout=2).ok
+        except requests.RequestException:
+            return False
+
+    if up():
+        return
+    exe = shutil.which("ollama")
+    if exe is None:
+        raise RuntimeError("Ollama is not installed (https://ollama.com).")
+    subprocess.Popen([exe, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+    for _ in range(30):
+        if up():
+            return
+        time.sleep(0.5)
+    raise RuntimeError("Ollama did not start within 15 seconds; open the Ollama app and try again.")
 
 
 class OllamaBackend:
@@ -60,11 +89,11 @@ class OllamaBackend:
         if not names:
             raise RuntimeError("Ollama is serving but has no models pulled.")
         # Use the requested model if present; an HF-style id (contains '/') means "no
-        # preference" -> take the first available local model.
+        # preference" -> the recommended model if pulled, else the first available one.
         if model and "/" not in model and any(n == model or n.startswith(model) for n in names):
             self.model = model
         else:
-            self.model = names[0]
+            self.model = _OLLAMA_MODEL if _OLLAMA_MODEL in names else names[0]
 
     def _chat(self, prompt: str) -> str:
         import requests
@@ -137,6 +166,66 @@ class HFLocalBackend:
         return self.batch([prompt])[0]
 
 
+class GeminiBackend:
+    """Google Gemini over HTTPS (needs GEMINI_API_KEY or GOOGLE_API_KEY).
+
+    The remote analogue of Ollama for the live web demo: `batch()` fires the pool's decisions
+    as CONCURRENT requests (task-parallel, not GPU-SIMD). Cost controls for a paid key:
+    a cheap default model, a tiny `maxOutputTokens`, and a per-prompt memo -- under greedy
+    decoding an identical service observation yields an identical action, so a repeated state
+    costs no further call. `calls` counts the requests actually sent (what you pay for)."""
+
+    _DEFAULT = "gemini-3.1-flash-lite"      # cheapest that accepts new keys (2.x lite models return 404)
+
+    def __init__(self, model_name: str | None = None, token: str | None = None,
+                 max_new_tokens: int = 16) -> None:
+        self.model_name = (model_name if model_name and "/" not in model_name else None) or self._DEFAULT
+        self.token = token or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        if not self.token:
+            raise RuntimeError("GeminiBackend needs a GEMINI_API_KEY (or GOOGLE_API_KEY).")
+        self.url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{self.model_name}:generateContent")
+        self.max_new_tokens = max_new_tokens
+        self._memo: dict[str, str] = {}
+        self.calls = 0
+
+    def _generate(self, prompt: str) -> str:
+        import requests
+        self.calls += 1
+        r = requests.post(
+            self.url, headers={"x-goog-api-key": self.token},   # not in the URL: errors print it
+            json={"system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                  "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                  "generationConfig": {"maxOutputTokens": self.max_new_tokens, "temperature": 0.0}},
+            timeout=30)
+        r.raise_for_status()
+        cands = r.json().get("candidates", [])
+        if not cands:
+            return ""
+        return "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", [])).strip()
+
+    def __call__(self, prompt: str) -> str:
+        hit = self._memo.get(prompt)
+        if hit is not None:
+            return hit
+        out = self._generate(prompt)
+        self._memo[prompt] = out
+        return out
+
+    def batch(self, prompts: list[str]) -> list[str]:
+        from concurrent.futures import ThreadPoolExecutor
+        misses = [p for p in dict.fromkeys(prompts) if p not in self._memo]
+        if misses:
+            with ThreadPoolExecutor(max_workers=len(misses)) as ex:
+                for p, out in zip(misses, ex.map(self._generate, misses)):
+                    self._memo[p] = out
+        return [self._memo[p] for p in prompts]
+
+    @property
+    def device(self) -> str:
+        return f"gemini:{self.model_name}"
+
+
 class HFApiBackend:
     """Hugging Face serverless Inference API (chat-completions router). Needs HF_TOKEN."""
 
@@ -169,13 +258,15 @@ class HFApiBackend:
 def make_backend(kind: str = "auto", model_name: str = _DEFAULT_MODEL):
     """Return an LLM backend, or None if none is available (demo falls back to scripted).
 
-    kind: "auto" (Ollama if serving, else local transformers, else API if HF_TOKEN, else None),
-          "ollama", "hf-local", "hf-api", or "scripted"/"none" (-> None)."""
+    kind: "auto" (Ollama if serving, else local transformers, else Gemini/HF API if a key is
+          set, else None), "ollama", "hf-local", "gemini", "hf-api", or "scripted"/"none"."""
     kind = kind.lower()
     if kind in ("scripted", "none"):
         return None
     if kind in ("auto", "ollama"):
         try:
+            if kind == "ollama":
+                _start_ollama()
             return OllamaBackend(model_name)
         except Exception:
             if kind == "ollama":
@@ -186,6 +277,12 @@ def make_backend(kind: str = "auto", model_name: str = _DEFAULT_MODEL):
             return HFLocalBackend(model_name)
         except Exception:
             if kind == "hf-local":
+                raise
+    if kind in ("auto", "gemini"):
+        try:
+            return GeminiBackend(model_name)
+        except Exception:
+            if kind == "gemini":
                 raise
     if kind in ("auto", "hf-api"):
         try:

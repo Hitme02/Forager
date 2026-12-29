@@ -31,3 +31,4 @@ demo/web/node_modules/
 demo/web/dist/
 
 .DS_Store
+.env

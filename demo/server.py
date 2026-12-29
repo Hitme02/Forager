@@ -57,6 +57,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         u = urlparse(self.path)
+        if u.path == "/api/live":
+            return self._live(parse_qs(u.query))
         if u.path.startswith("/api/"):
             return self._api("GET", u.path, parse_qs(u.query))
         return self._static(u.path)
@@ -82,6 +84,62 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001 - report, keep serving
             traceback.print_exc()
             return self._error(500, f"{type(exc).__name__}: {exc}")
+
+    def _live(self, qs: dict[str, list[str]]) -> None:
+        """Stream a real LLM-agent attack run on the mock range as Server-Sent Events.
+
+        One batched model call per tick; the run is capped (ticks, workers) so a paid API key
+        cannot run away. Each `emit` from demo_llm.run_demo is forwarded as one SSE message."""
+        from ffs.realism.demo_llm import run_demo
+        from ffs.realism.llm_backends import make_backend
+
+        def clamp(name: str, default: int, lo: int, hi: int) -> int:
+            try:
+                return max(lo, min(hi, int(_q(qs, name, str(default)))))
+            except ValueError:
+                return default
+
+        kind = _q(qs, "backend", "auto")
+        model = _q(qs, "model", "")
+        workers = clamp("workers", 4, 1, 8)
+        services = clamp("services", 16, workers, 40)
+        ticks = clamp("ticks", 120, 10, 120)          # hard cap: bounds API spend
+        seed = clamp("seed", 11, 0, 10_000)
+        regime = "diminishing" if _q(qs, "regime", "constant") == "diminishing" else "constant"
+        try:
+            sigma = max(0.0, min(2.0, float(_q(qs, "sigma", "1.0"))))
+        except ValueError:
+            sigma = 1.0
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+        def send(obj: Any) -> None:
+            self.wfile.write(b"data: " + json.dumps(obj, separators=(",", ":")).encode() + b"\n\n")
+            self.wfile.flush()
+            if obj["kind"] == "tick":
+                time.sleep(0.25)  # memoized steps return at once; keep them slow enough to follow
+
+        try:
+            backend = make_backend(kind, model) if model else make_backend(kind)
+        except Exception as exc:  # noqa: BLE001 - report to the client, keep serving
+            return send({"kind": "error", "message": f"{type(exc).__name__}: {exc}"})
+        send({"kind": "meta", "backend": getattr(backend, "device", None) or "scripted",
+              "workers": workers, "services": services, "ticks": ticks})
+        try:
+            run_demo(backend, n_services=services, workers=workers, sigma=sigma, seed=seed,
+                     regime=regime, max_ticks=ticks, verbose=False, emit=send)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # client navigated away mid-stream
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            try:
+                send({"kind": "error", "message": f"{type(exc).__name__}: {exc}"})
+            except OSError:
+                pass
 
     def _static(self, path: str) -> None:
         if not DIST.exists():

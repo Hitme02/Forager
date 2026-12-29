@@ -8,4 +8,6 @@ if [ ! -d "$HERE/web/dist" ]; then
 fi
 PY="$ROOT/.venv/bin/python"
 [ -x "$PY" ] || PY=python3
+# Load the API key (GEMINI_API_KEY) for the live-LLM dashboard, if a .env is present.
+[ -f "$ROOT/.env" ] && { set -a; . "$ROOT/.env"; set +a; }
 exec "$PY" "$HERE/server.py" "$@"

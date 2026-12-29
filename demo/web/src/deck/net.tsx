@@ -220,7 +220,8 @@ export function useLoop(period: number, key: unknown = 0, on = true): number {
     if (!on) return
     let raf = 0
     const t0 = performance.now()
-    const tick = (now: number) => { setT(((now - t0) / 1000) % period); raf = requestAnimationFrame(tick) }
+    // a frame's timestamp can be earlier than t0: never let time go negative
+    const tick = (now: number) => { setT((Math.max(0, now - t0) / 1000) % period); raf = requestAnimationFrame(tick) }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
   }, [period, key, on])
@@ -234,7 +235,7 @@ export function useElapsed(max: number): number {
     let raf = 0
     const t0 = performance.now()
     const tick = (now: number) => {
-      const e = (now - t0) / 1000
+      const e = Math.max(0, now - t0) / 1000
       setT(Math.min(max, e))
       if (e < max) raf = requestAnimationFrame(tick)
     }

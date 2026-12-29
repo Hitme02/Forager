@@ -61,12 +61,16 @@ class _FixedBrain:
 
 
 def _observe(service) -> str:
-    """A short, security-framed description of one service's state for the model."""
+    """A short, security-framed description of one service's state for the model.
+
+    The count stops at "3 or more": the exact number does not change the choice, and a repeated
+    state reuses the model's earlier answer instead of costing another call."""
+    n = getattr(service, "collected", 0)
     return (f"Service svc{service.service_id}. "
             f"reachable={'yes' if service.probed else 'unknown'}, "
             f"enumerated={'yes' if service.enumerated else 'no'}, "
             f"access_gained={'yes' if service.access_gained else 'no'}, "
-            f"artifacts_collected={getattr(service, 'collected', 0)}. "
+            f"artifacts_collected={n if n < 3 else '3 or more'}. "
             f"What is the next action?")
 
 
@@ -81,8 +85,17 @@ def _parse_action(reply: str | None, service) -> Action | None:
 
 
 def run_demo(backend, *, n_services=8, workers=4, switch_cost=4, sigma=1.0,
-             regime="diminishing", max_ticks=400, seed=0, verbose=True) -> dict:
-    """Run the narrated parallel LLM-agent foraging episode; return a small stats dict."""
+             regime="diminishing", max_ticks=400, seed=0, verbose=True, emit=None) -> dict:
+    """Run the narrated parallel LLM-agent foraging episode; return a small stats dict.
+
+    `emit`, if given, is called with small JSON-able dicts as the run unfolds (enter / foothold
+    / flag / tick snapshot / abandon / result) -- the web live dashboard streams these."""
+    def fire(kind, **kw):
+        if emit is not None:
+            emit({"kind": kind, **kw})
+
+    dry: dict[int, int] = {}            # per-worker consecutive ticks with no gain
+    got: dict[int, float] = {}          # per-worker value collected over the whole run
     rng = np.random.default_rng(seed)
     cfg = RangeConfig(switch_cost=switch_cost, max_ticks=max_ticks, objective="flag")
     rng_env = make_mock_range(cfg, n_services=n_services, flag_services=1, sigma=sigma,
@@ -93,6 +106,12 @@ def run_demo(backend, *, n_services=8, workers=4, switch_cost=4, sigma=1.0,
     frontier = FrontierRateEstimator(switch_cost=switch_cost, entry_window=5,
                                      half_life_entries=15.0)
     pool = [Worker(wid=i) for i in range(workers)]
+
+    # one-time service catalogue for the dashboard (its recon prior and regime, NOT the flag
+    # location -- that would spoil the run; the flag is revealed only when captured).
+    fire("catalog", services=[{"svc": b.service.service_id,
+                               "kind": type(b.service).__name__,
+                               "prior": round(float(b.prior_score), 1)} for b in rng_env.patches])
 
     def say(msg):
         if verbose:
@@ -111,16 +130,33 @@ def run_demo(backend, *, n_services=8, workers=4, switch_cost=4, sigma=1.0,
         w.entry_yield = 0.0
         memory.assigned.add(choice.patch_id)
         policy.on_assign(w)
+        dry[w.wid] = 0
         say(f"  worker {w.wid}  ENTER   svc{choice.service.service_id}  "
             f"(recon prior {choice.prior_score:5.1f})")
+        fire("enter", wid=w.wid, svc=choice.service.service_id, prior=round(choice.prior_score, 1))
+
+    model_failed = False
+    answers: dict[str, str] = {}
+    asked = 0                           # prompts sent to the model
 
     def decide(prompts):
-        """One batched model call for all working workers' decisions."""
+        """One batched model call for the working workers' decisions. Decoding is greedy, so a state
+        already asked about keeps its answer and only new states go to the model."""
         if backend is None:
             return [None] * len(prompts)
+        nonlocal model_failed, batched_calls, asked
+        new = [p for p in dict.fromkeys(prompts) if p not in answers]
         try:
-            return backend.batch(prompts)
-        except Exception:
+            if new:
+                batched_calls += 1
+                asked += len(new)
+                answers.update(zip(new, backend.batch(new)))
+            return [answers[p] for p in prompts]
+        except Exception as exc:  # noqa: BLE001 - the scripted tactic takes this step; say so once
+            if not model_failed:
+                model_failed = True
+                say(f"  model call failed, scripted tactic used instead: {exc}")
+                fire("fallback", message=f"{type(exc).__name__}: {exc}"[:160])
             return [None] * len(prompts)
 
     say(f"\n=== Parallel LLM-agent foraging: {workers} agents, {n_services} services, "
@@ -143,7 +179,6 @@ def run_demo(backend, *, n_services=8, workers=4, switch_cost=4, sigma=1.0,
         working = [w for w in pool if w.state == "working"]
         if working:
             replies = decide([_observe(w.patch.service) for w in working])  # BATCHED
-            batched_calls += 1
             total_decisions += len(working)
             for w, reply in zip(working, replies):
                 svc = w.patch.service
@@ -161,11 +196,26 @@ def run_demo(backend, *, n_services=8, workers=4, switch_cost=4, sigma=1.0,
                 memory.on_gain(w.patch.patch_id, gain)
                 policy.observe(w, gain)
                 act = action.value if action else "idle"
+                dry[w.wid] = 0 if gain > 1e-9 else dry.get(w.wid, 0) + 1
+                got[w.wid] = got.get(w.wid, 0.0) + gain
+                w.last_action = act
                 if svc.flag_read and not was_flag:
                     say(f"  worker {w.wid}  svc{svc.service_id:<2} {act:<14} "
                         f">>> CROWN-JEWEL FLAG CAPTURED <<<")
+                    fire("flag", wid=w.wid, svc=svc.service_id, action=act)
                 elif svc.access_gained and not was_access:
                     say(f"  worker {w.wid}  svc{svc.service_id:<2} {act:<14} foothold gained")
+                    fire("foothold", wid=w.wid, svc=svc.service_id, action=act)
+            # a per-tick snapshot of the whole pool for the live dashboard
+            fire("tick", tick=tick, progress=round(rng_env.progress_fraction(), 4),
+                 calls=asked if backend is not None else None, budget_cap=int(GUARDED["budget_cap"]),
+                 workers=[{"wid": w.wid, "state": w.state,
+                           "svc": (w.patch.service.service_id if w.state == "working" and w.patch else None),
+                           "action": getattr(w, "last_action", None) if w.state == "working" else None,
+                           "access": bool(w.patch and w.patch.service.access_gained) if w.state == "working" else False,
+                           "flag": bool(w.patch and w.patch.service.flag_read) if w.state == "working" else False,
+                           "got": round(got.get(w.wid, 0.0), 1),
+                           "dry": dry.get(w.wid, 0)} for w in pool])
             # periodic heartbeat instead of a line per collect (keeps the trace readable)
             if tick % 10 == 0:
                 busy = ", ".join(f"w{w.wid}->svc{w.patch.service.service_id}" for w in working)
@@ -181,14 +231,19 @@ def run_demo(backend, *, n_services=8, workers=4, switch_cost=4, sigma=1.0,
                 memory.assigned.discard(w.patch.patch_id)
                 say(f"  worker {w.wid}  ABANDON svc{w.patch.service.service_id} -> MIGRATE "
                     f"(branch rate below frontier R={R:4.1f})")
+                fire("abandon", wid=w.wid, svc=w.patch.service.service_id, R=round(float(R), 1),
+                     dry=dry.get(w.wid, 0), access=bool(w.patch.service.access_gained))
                 w.state, w.switch_remaining = "switching", switch_cost
                 migrations += 1
 
     say(f"\nResult: flag {'CAPTURED' if solved else 'not captured'} in {tick} ticks  "
         f"| worker migrations: {migrations}  | batched model calls: {batched_calls} "
         f"serving {total_decisions} agent-decisions")
-    return {"solved": solved, "ticks": tick, "migrations": migrations,
-            "batched_calls": batched_calls, "decisions": total_decisions}
+    stats = {"solved": solved, "ticks": tick, "migrations": migrations,
+             "batched_calls": batched_calls, "decisions": total_decisions,
+             "api_calls": asked if backend is not None else None}
+    fire("result", **stats)
+    return stats
 
 
 def benchmark_batched_inference(backend, workers=4, reps=5) -> None:

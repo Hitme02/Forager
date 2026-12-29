@@ -6,9 +6,9 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fetchTrace, useLoad } from '../lib/api'
 import { derive, type Derived } from '../lib/trace'
-import type { Trace } from '../lib/types'
+import type { Regime, Trace } from '../lib/types'
 import { Box, gridLayout, Robot, useLoop } from './net'
-import { Big, Frame, Reveal, drawIn, pct, toPath, type ScreenProps } from './ui'
+import { Big, Chips, Frame, Reveal, drawIn, pct, toPath, type ScreenProps } from './ui'
 import { Guard, Locked } from './screens/catch'
 import { Bee, Rule } from './screens/idea'
 import { Play } from './screens/play'
@@ -565,7 +565,7 @@ function board(d: Derived) {
 /** Agent numbers as words: "Agent 3", "Agents 3 and 6", "Agents 3, 6 and 7". */
 function agents(ws: number[]) {
   if (ws.some((w) => w < 0)) return ws.length > 1 ? 'Agents' : 'An agent'
-  const ns = ws.map((w) => w + 1)
+  const ns = ws.map((w) => w + 1).sort((a, b) => a - b)
   return ns.length === 1 ? `Agent ${ns[0]}` : `Agents ${ns.slice(0, -1).join(', ')} and ${ns[ns.length - 1]}`
 }
 
@@ -619,6 +619,7 @@ function usePlayer(len: number, ready: boolean) {
     play: () => { if (cur.current >= len) reset(); setState('playing') },
     pause: () => setState('paused'),
     stop: () => { reset(); setState('stopped') },
+    seek: (sec: number) => { cur.current = Math.min(len, sec); setT(cur.current) },
   }
 }
 
@@ -704,10 +705,193 @@ const TILE: Record<Tile, { label: string; border: string; bg: string; ink: strin
   gaveup: { label: 'gave up', border: '1.5px dashed var(--stuck)', bg: 'var(--stuck-soft)', ink: 'var(--stuck)' },
 }
 
+// ---- the same dashboard, but a real LLM attacking the mock range live (no recording) --------
+interface LiveWorker { wid: number; state: string; svc: number | null; action: string | null; access: boolean; flag: boolean; got: number; dry: number }
+interface LiveTick { tick: number; progress: number; calls: number | null; budget_cap: number; workers: LiveWorker[] }
+type LiveBackend = 'auto' | 'gemini' | 'ollama'
+
+const liveBadge = (w: number, small = false) => (
+  <span style={{ display: 'block', lineHeight: 1.4, fontSize: small ? 11 : 13, fontWeight: 800, background: 'var(--forager)', color: '#1a1306', borderRadius: 7, padding: small ? '0 5px' : '2px 7px' }}>A{w + 1}</span>
+)
+const ACT: Record<string, string> = { probe: 'probing', enumerate: 'reading the banner', attempt_access: 'trying to log in', collect: 'collecting' }
+const KIND: Record<string, string> = { DiminishingService: 'slow-payout service', FootholdService: 'locked service (single foothold)', LiveHttpService: 'live HTTP service' }
+const kindLabel = (k?: string) => (k ? KIND[k] ?? 'service' : 'service')
+
+// Networks where agents have to move; on some other seeds the flag is found in 3 steps and nobody leaves.
+const LIVE_SEEDS = [11, 13, 12, 14]
+
+/** Open an SSE run of demo_llm.run_demo and render each tick as it arrives. */
+function LiveBoard({ regime }: { regime: Regime }) {
+  const [backend, setBackend] = useState<LiveBackend>('auto')
+  const [run, setRun] = useState(0)
+  const left = useRef<Record<number, number>>({})   // the service each travelling agent walked away from
+  const [status, setStatus] = useState<'idle' | 'running' | 'done' | 'error'>('idle')
+  const [meta, setMeta] = useState<{ backend: string; services: number } | null>(null)
+  const [snap, setSnap] = useState<LiveTick | null>(null)
+  const [tiles, setTiles] = useState<Record<number, Tile>>({})
+  const [cat, setCat] = useState<Record<number, { kind: string; prior: number }>>({})
+  const [migrations, setMigrations] = useState(0)
+  const [log, setLog] = useState<string[]>([])
+  const [result, setResult] = useState<{ ticks: number; migrations: number; api_calls: number | null; solved: boolean } | null>(null)
+  const [fallback, setFallback] = useState(false)
+  const [hot, setHot] = useState<number | null>(null)   // service under the pointer, in either panel
+  const esRef = useRef<EventSource | null>(null)
+
+  const stop = () => { esRef.current?.close(); esRef.current = null }
+  useEffect(() => stop, [])
+
+  const start = (n: number) => {
+    stop()
+    setRun(n); left.current = {}
+    setStatus('running'); setMeta(null); setSnap(null); setTiles({}); setCat({}); setMigrations(0); setLog([]); setResult(null); setFallback(false)
+    const es = new EventSource(`/api/live?backend=${backend}&regime=${regime}&seed=${LIVE_SEEDS[n % LIVE_SEEDS.length]}`)
+    esRef.current = es
+    const addLog = (line: string) => setLog((l) => [line, ...l].slice(0, 5))
+    const tile = (svcId: number, k: Tile) => setTiles((t) => ((t[svcId] === 'open' || t[svcId] === 'emptied') && k === 'trying' ? t : { ...t, [svcId]: k === 'gaveup' && t[svcId] && t[svcId] !== 'trying' ? 'emptied' : k }))
+    es.onmessage = (ev) => {
+      const e = JSON.parse(ev.data)
+      switch (e.kind) {
+        case 'meta': setMeta({ backend: e.backend, services: e.services }); addLog(`Model: ${e.backend}. ${e.workers} agents on ${e.services} services.`); break
+        case 'catalog': setCat(Object.fromEntries((e.services as { svc: number; kind: string; prior: number }[]).map((s) => [s.svc, { kind: s.kind, prior: s.prior }]))); break
+        case 'enter':
+          tile(e.svc, 'trying')
+          if (left.current[e.wid] !== undefined) addLog(`A${e.wid + 1} moved: ${svc(left.current[e.wid])} → ${svc(e.svc)}.`)
+          delete left.current[e.wid]
+          // show the arrival now: the next step's snapshot can be a slow model call away
+          setSnap((q) => q && { ...q, workers: q.workers.map((w) => (w.wid === e.wid ? { ...w, state: 'working', svc: e.svc, action: null, access: false, flag: false, dry: 0 } : w)) })
+          break
+        case 'foothold': tile(e.svc, 'open'); addLog(`A${e.wid + 1} got a foothold on ${svc(e.svc)}.`); break
+        case 'flag': addLog(`A${e.wid + 1} captured the crown-jewel flag on ${svc(e.svc)}!`); break
+        case 'abandon': tile(e.svc, 'gaveup'); setMigrations((m) => m + 1); left.current[e.wid] = e.svc; addLog(`A${e.wid + 1} leaves ${svc(e.svc)}: ${!e.access ? 'still locked' : e.dry > 0 ? 'nothing more came in' : 'paying too little'}${e.dry > 0 ? ` after ${e.dry} dry steps` : ''}.`); break
+        case 'tick': setSnap(e); break
+        case 'result': setResult(e); setStatus('done'); addLog(e.solved ? `Done: flag captured in ${e.ticks} steps, ${e.migrations} moves.` : `Stopped at the ${e.ticks}-step cap.`); stop(); break
+        case 'fallback': setFallback(true); addLog(`Model call failed, scripted moves used: ${e.message}`); break
+        case 'error': addLog(`Error: ${e.message}`); setStatus('error'); stop(); break
+      }
+    }
+    es.onerror = () => { stop(); setStatus('error'); addLog('Lost the live server. Restart it with ./run.sh, then try again.') }   // never auto-reconnect (would re-bill)
+  }
+
+  const running = status === 'running'
+  const openCount = Object.values(tiles).filter((k) => k === 'open' || k === 'emptied').length
+  const services = meta?.services ?? 16
+  const geminiCalls = snap?.calls ?? result?.api_calls ?? null
+  return (
+    <motion.div key="live" className="row" style={{ alignItems: 'flex-start', gap: 32 }} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+      <div className="card" style={{ width: 840, padding: '20px 26px' }}>
+        <div className="row" style={{ gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Chips label="Model" value={backend} onChange={setBackend} options={[{ v: 'auto', label: 'Auto' }, { v: 'gemini', label: 'Gemini API' }, { v: 'ollama', label: 'Local (Ollama)' }]} />
+          <button className="btn amber" onClick={() => start(run)} disabled={running}>{running ? 'Running…' : status === 'idle' ? '▶ Attack live' : '↺ Run again'}</button>
+          <button className="btn" onClick={() => start(run + 1)} disabled={running}>New run</button>
+          {running && <button className="btn" onClick={() => { stop(); setStatus('idle') }}>■ Stop</button>}
+        </div>
+        <div style={{ fontSize: 14, color: 'var(--ink-3)', marginTop: 10, minHeight: 20 }}>
+          {fallback ? <b style={{ color: 'var(--stuck)' }}>The model did not answer every step; scripted moves filled in.</b> : meta?.backend === 'scripted' ? 'No model available: the scripted tactic is choosing the actions.' : meta ? <>Live on <b style={{ color: 'var(--ink)' }}>{meta.backend}</b>. A real model chooses each agent’s next action; nothing it says is executed.</> : status === 'running' ? 'Connecting to the model…' : 'A real LLM drives the agents against the in-process mock range. Steps appear as the model decides.'}
+        </div>
+        <div className="row" style={{ gap: 10, marginTop: 14 }}>
+          {[{ k: 'Step', v: snap?.tick ?? 0 }, { k: 'Broken in', v: `${openCount}/${services}` }, { k: 'Moves', v: migrations },
+            { k: 'Model calls', v: geminiCalls ?? '—' },
+            { k: 'Status', v: status === 'running' ? 'running' : status === 'done' ? (result?.solved ? 'flag ✓' : 'stopped') : status }].map((s) => (
+            <div key={s.k} style={{ flex: 1, background: 'var(--panel-2)', borderRadius: 10, padding: '8px 12px' }}>
+              <div className="pill-k" style={{ fontSize: 11 }}>{s.k}</div>
+              <div className="mono" style={{ fontSize: 21, fontWeight: 700, color: s.k === 'Status' && status === 'error' ? 'var(--stuck)' : 'var(--ink)' }}>{s.v}</div>
+            </div>
+          ))}
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '150px 120px 1fr 190px 64px', columnGap: 14, marginTop: 16, padding: '0 10px' }}>
+          {['Agent', 'On', 'Doing', 'Nothing for', 'Got'].map((h) => <div key={h} className="pill-k" style={{ fontSize: 12, paddingBottom: 6 }}>{h}</div>)}
+        </div>
+        {(snap?.workers ?? []).map((w) => {
+          const full = w.dry / (snap!.budget_cap || 16)
+          const doing = w.state !== 'working' ? (w.state === 'switching' ? left.current[w.wid] === undefined ? 'moving on' : `left ${svc(left.current[w.wid])}, moving on` : 'idle')
+            : w.flag ? 'flag captured' : w.dry > 0 && w.action === 'collect' ? 'nothing left to take' : ACT[w.action ?? ''] ?? w.action ?? 'just arrived'
+          const tone = w.flag ? 'var(--nectar)' : w.state === 'switching' ? 'var(--stuck)' : w.state !== 'working' ? 'var(--ink-3)' : w.dry > 0 && w.action === 'collect' ? 'var(--ink-2)' : w.action === 'collect' ? 'var(--nectar)' : 'var(--ink)'
+          return (
+            <div key={w.wid} onMouseEnter={() => setHot(w.svc)} onMouseLeave={() => setHot(null)}
+              style={{ display: 'grid', gridTemplateColumns: '150px 120px 1fr 190px 64px', columnGap: 14, alignItems: 'center', height: 38, padding: '0 10px', fontSize: 17, borderRadius: 10,
+                background: w.state === 'switching' ? 'var(--stuck-soft)' : hot !== null && hot === w.svc ? 'var(--panel-2)' : 'transparent', transition: 'background 0.2s' }}>
+              <span className="row" style={{ gap: 10, fontWeight: 600 }}>{liveBadge(w.wid)}Agent {w.wid + 1}</span>
+              <span className="mono" style={{ fontSize: 15, color: w.svc == null ? 'var(--ink-3)' : 'var(--ink)' }}>{w.svc == null ? '—' : svc(w.svc)}</span>
+              <span style={{ whiteSpace: 'nowrap', color: tone, fontWeight: tone === 'var(--ink)' ? 400 : 600 }}>{doing}</span>
+              <span className="row" style={{ gap: 10 }}>
+                <span style={{ flex: 1, height: 8, borderRadius: 4, background: 'var(--panel-2)', overflow: 'hidden' }}>
+                  <span style={{ display: 'block', height: '100%', width: `${100 * Math.min(1, full)}%`, borderRadius: 4, transition: 'width 0.4s linear', background: full >= 0.75 ? 'var(--stuck)' : 'var(--forager)' }} />
+                </span>
+                <span className="mono" style={{ width: 46, fontSize: 14, color: full >= 0.75 ? 'var(--stuck)' : 'var(--ink-3)' }}>{w.dry}/{snap!.budget_cap}</span>
+              </span>
+              <span className="mono" style={{ fontSize: 15, color: w.got > 0 ? 'var(--nectar)' : 'var(--ink-3)' }}>{w.got.toFixed(0)}</span>
+            </div>
+          )
+        })}
+        {!snap && status !== 'error' && <div className="f-note" style={{ fontSize: 17, padding: '20px 10px', color: 'var(--ink-3)' }}>{running ? 'Waiting for the first step… a local model can take half a minute to load.' : 'Press Attack live to start a real run.'}</div>}
+      </div>
+      <div style={{ width: 536 }}>
+        <div className="card" style={{ padding: '18px 16px 16px' }}>
+          <div className="row" style={{ justifyContent: 'space-between', padding: '0 4px' }}>
+            <span className="pill-k" style={{ fontSize: 12 }}>Services</span>
+            <span style={{ fontSize: 15, color: 'var(--ink-2)' }}><b className="nectar-ink">{openCount}</b> of {services} broken into</span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(8, services)}, 56px)`, gap: 8, marginTop: 14, justifyContent: 'center' }}>
+            {Array.from({ length: services }, (_, s) => {
+              const st = tiles[s] ?? 'locked'
+              const k = TILE[st]
+              const c = cat[s]
+              const w = snap?.workers.find((x) => x.svc === s)
+              const tip = [`${svc(s)} — ${kindLabel(c?.kind)}`, c ? `recon prior ${c.prior}` : null, `status: ${k.label}`,
+                w ? `Agent ${w.wid + 1}: ${w.flag ? 'flag captured' : ACT[w.action ?? ''] ?? w.action ?? 'working'}` : null].filter(Boolean).join('\n')
+              return (
+                <div key={s} title={tip} onMouseEnter={() => setHot(s)} onMouseLeave={() => setHot(null)}
+                  style={{ height: 40, borderRadius: 9, border: k.border, background: k.bg, boxShadow: hot === s ? '0 0 0 2px var(--ink)' : 'none', position: 'relative', cursor: 'help', transition: 'background 0.4s, border-color 0.4s, box-shadow 0.2s', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <span className="mono" style={{ fontSize: 13, color: k.ink }}>{svc(s)}</span>
+                  {w && <span style={{ position: 'absolute', top: -10, right: -8 }}>{liveBadge(w.wid, true)}</span>}
+                </div>
+              )
+            })}
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 16px', marginTop: 16, padding: '0 4px', fontSize: 14, color: 'var(--ink-2)' }}>
+            {(['locked', 'trying', 'open', 'emptied', 'gaveup'] as Tile[]).map((k) => (
+              <span key={k} className="row" style={{ gap: 7 }}><i style={{ width: 16, height: 13, borderRadius: 4, border: TILE[k].border, background: TILE[k].bg }} />{TILE[k].label}</span>
+            ))}
+          </div>
+        </div>
+        <div className="row" style={{ gap: 12, marginTop: 18, fontSize: 15, color: 'var(--ink-3)' }}>
+          <span>goal</span>
+          <div className="p-bar" style={{ flex: 1 }}><i style={{ width: `${100 * (snap?.progress ?? 0)}%`, transition: 'width 0.5s linear' }} /></div>
+          <span className="mono">step {snap?.tick ?? 0}</span>
+        </div>
+        <div className="card" style={{ marginTop: 14, padding: '12px 16px', minHeight: 120 }}>
+          <span className="pill-k" style={{ fontSize: 12 }}>What just happened</span>
+          <div style={{ marginTop: 8, display: 'grid', gap: 4 }}>
+            {log.length === 0 ? <span style={{ fontSize: 15, color: 'var(--ink-3)' }}>…</span>
+              : log.map((l, i) => <span key={i} style={{ fontSize: 15, color: i === 0 ? 'var(--ink)' : 'var(--ink-3)' }}>{l}</span>)}
+          </div>
+        </div>
+      </div>
+    </motion.div>
+  )
+}
+
+/** Recorded GuardedMVT runs of the real scheduler; switching between them varies the replay. */
+const PRESETS: { label: string; title: string; regime: Regime; sigma: number; seed: number }[] = [
+  { label: 'A · locked', title: 'Locked services; a few hold most of the value', regime: 'constant', sigma: 1.2, seed: RSEED },
+  { label: 'B · locked', title: 'Another network like A', regime: 'constant', sigma: 1.2, seed: 0 },
+  { label: 'C · even', title: 'Locked services; the value is spread more evenly', regime: 'constant', sigma: 0.6, seed: 1 },
+  { label: 'D · slow payout', title: 'Services pay out less and less over time', regime: 'diminishing', sigma: 1.2, seed: 3 },
+]
+
+/** What the viewer is following: one agent or one service. */
+type Pick = { kind: 'agent' | 'service'; i: number }
+
 export function Together({ build }: ScreenProps) {
+  const [mode, setMode] = useState<'replay' | 'live'>('replay')
+  const [liveRegime, setLiveRegime] = useState<Regime>('constant')
+  const [preset, setPreset] = useState(0)
+  const [hover, setHover] = useState<Pick | null>(null)
+  const [pinned, setPinned] = useState<Pick | null>(null)
   const { data: p } = usePagp()
   const fg = p ? figures(p) : null
-  const { data: tr, error } = useLoad(() => fetchTrace('constant', 1.2, 'guarded', RSEED), [])
+  const P = PRESETS[preset]
+  const { data: tr, error } = useLoad(() => fetchTrace(P.regime, P.sigma, 'guarded', P.seed), [preset])
   const d = useMemo(() => (tr ? derive(tr) : null), [tr])
   const evs = useMemo(() => (tr && d ? events(tr, d) : []), [tr, d])
   const bd = useMemo(() => (d ? board(d) : null), [d])
@@ -718,10 +902,12 @@ export function Together({ build }: ScreenProps) {
     return [...m.values()]
   }, [evs])
   const pl = usePlayer(d ? LEAD + (d.n - 1) / RFPS + TAIL : 1, !!d)
+  useEffect(() => { pl.stop(); pl.play(); setPinned(null) }, [preset])  // eslint-disable-line react-hooks/exhaustive-deps
   const f = d ? Math.floor(Math.max(0, Math.min(d.n - 1, (pl.t - LEAD) * RFPS))) : 0
   const past = moments.filter((g) => g[0].f <= f)
   const now = past[past.length - 1]
-  const msg = now ? say(now) : { head: 'Eight agents start on eight locked services.', line: 'Each service opens only when a login works.', tone: 'var(--ink)' }
+  const msg = now ? say(now) : P.regime === 'constant' ? { head: 'Eight agents start on eight locked services.', line: 'Each service opens only when a login works.', tone: 'var(--ink)' }
+    : { head: 'Eight agents start on eight services.', line: 'Each one pays out less and less as it is emptied.', tone: 'var(--ink)' }
   const zoom = build === 2
   const heads = ['Putting it together: one attack, start to finish.', 'Forager tells each agent when to give up.', 'To test it, we need thousands of runs like this.']
   const sups = [
@@ -742,6 +928,36 @@ export function Together({ build }: ScreenProps) {
     return d!.collected[f * d!.S + s] < tr!.services[s].v - 1e-6 ? 'open' : 'emptied'
   }
   const opened = d ? d.openAt.filter((k) => k <= f).length : 0
+  const leftCount = evs.filter((e) => (e.kind === 'empty' || e.kind === 'locked' || e.kind === 'slow') && e.f <= f).length
+  const stuckNow = d && bd ? Array.from({ length: W }, (_, w) => w).filter((w) => d.cell[f * W + w] >= 0 && bd.dry[f * W + w] >= BUDGET).length : 0
+  // the services each agent has worked on so far, in order; following one agent or service lights up the other side
+  const path = (w: number) => {
+    const out: number[] = []
+    for (let k = 0; k <= f; k++) { const s = d!.cell[k * W + w]; if (s >= 0 && s !== out[out.length - 1]) out.push(s) }
+    return out
+  }
+  const paths = d ? Array.from({ length: W }, (_, w) => path(w)) : []
+  const pick = hover ?? pinned
+  const linked = (w: number, s: number) => paths[w].includes(s)
+  const rowDim = (w: number) => !!pick && (pick.kind === 'agent' ? pick.i !== w : !linked(w, pick.i))
+  const tileDim = (s: number) => !!pick && (pick.kind === 'service' ? pick.i !== s : !linked(pick.i, s))
+  const follow = (kind: Pick['kind'], i: number) => ({
+    onMouseEnter: () => setHover({ kind, i }), onMouseLeave: () => setHover(null),
+    onClick: () => setPinned((q) => (q?.kind === kind && q.i === i ? null : { kind, i })),
+    'aria-pressed': pinned?.kind === kind && pinned.i === i,
+  })
+  const story = () => {
+    if (!pick || !d || !tr || !bd) return { head: 'Follow an agent or a service', line: 'Point at a row or a tile. Click to keep it.' }
+    if (pick.kind === 'agent') {
+      const seen = paths[pick.i].map(svc)
+      return { head: `Agent ${pick.i + 1}: ${bd.got[f * W + pick.i].toFixed(0)} collected`, line: `${seen.length > 5 ? '… → ' : ''}${seen.slice(-5).join(' → ')}` }
+    }
+    const ws = paths.flatMap((_, w) => (linked(w, pick.i) ? [w] : []))
+    return { head: `${svc(pick.i)}: ${TILE[tile(pick.i)].label}`,
+      line: `${d.collected[f * d.S + pick.i].toFixed(0)} of ${tr.services[pick.i].v.toFixed(0)} taken. ${ws.length ? `Tried by ${agents(ws).replace(/^A/, 'a')}.` : 'Nobody has tried it yet.'}` }
+  }
+  const seekTo = (k: number) => pl.seek(LEAD + k / RFPS + 0.01)
+  const upcoming = moments.find((g) => g[0].f > f)
   const row = (w: number) => {
     const i = f * W + w
     const s = d!.cell[i]
@@ -757,14 +973,30 @@ export function Together({ build }: ScreenProps) {
   const COLS = '150px 92px 240px 1fr 64px'
   const SOFT: Record<string, string> = { 'var(--nectar)': 'rgba(111, 211, 158, 0.14)', 'var(--forager)': 'var(--forager-soft)', 'var(--stuck)': 'var(--stuck-soft)' }
   const badge = (w: number, big = false) => (
-    <span style={{ fontSize: big ? 14 : 11, fontWeight: 800, background: 'var(--forager)', color: '#1a1306', borderRadius: 7, padding: big ? '3px 8px' : '1px 5px' }}>A{w + 1}</span>
+    <span style={{ display: 'block', lineHeight: 1.4, fontSize: big ? 14 : 11, fontWeight: 800, background: 'var(--forager)', color: '#1a1306', borderRadius: 7, padding: big ? '3px 8px' : '0 5px' }}>A{w + 1}</span>
   )
   return (
     <Frame head={heads[build]} support={sups[build]}>
+      {!zoom && <div className="row" style={{ gap: 18, height: 52, marginTop: -68, marginBottom: 14 }}>
+            <Chips label="View" value={mode} onChange={setMode} options={[{ v: 'replay', label: 'Recorded replay' }, { v: 'live', label: 'Live (real LLM)' }]} />
+            {mode === 'live' && <Chips label="Services" value={liveRegime} onChange={setLiveRegime} options={[{ v: 'constant', label: 'Locked services' }, { v: 'diminishing', label: 'Slow payout' }]} />}
+        {mode === 'replay' && <Chips label="Scenario" value={preset} onChange={setPreset} options={PRESETS.map((pr, i) => ({ v: i, label: pr.label, title: pr.title }))} />}
+            {mode === 'replay' && <div className="row" style={{ gap: 10, marginLeft: 'auto' }}>
+              {[{ k: 'Step', v: f }, { k: 'Broken in', v: `${opened}/40` }, { k: 'Agents left', v: leftCount }, { k: 'Stuck now', v: stuckNow }].map((st) => (
+                <div key={st.k} style={{ background: 'var(--panel-2)', borderRadius: 10, padding: '3px 14px', minWidth: 86 }}>
+                  <div className="pill-k" style={{ fontSize: 11 }}>{st.k}</div>
+                  <div className="mono" style={{ fontSize: 20, fontWeight: 700, color: st.k === 'Stuck now' && stuckNow > 0 ? 'var(--stuck)' : 'var(--ink)' }}>{st.v}</div>
+                </div>
+              ))}
+            </div>}
+          </div>}
       <AnimatePresence mode="wait">
-        {!zoom ? (
-          <motion.div key="board" className="row" style={{ alignItems: 'flex-start', gap: 32 }} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <div className="card" style={{ width: 840, padding: '20px 26px' }}>
+        {!zoom && mode === 'live' ? (
+          <LiveBoard key={liveRegime} regime={liveRegime} />
+        ) : !zoom ? (
+          <motion.div key="board" style={{ display: 'grid', gap: 12 }} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <div className="row" style={{ alignItems: 'flex-start', gap: 32 }}>
+            <div className="card" style={{ width: 840, padding: '16px 26px' }}>
               <div style={{ borderLeft: `4px solid ${msg.tone}`, paddingLeft: 14, height: 56, transition: 'border-color 0.3s' }}>
                 <motion.div key={now ? `${now[0].f}-${now[0].kind}` : 'start'} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}>
                   <div style={{ fontSize: 23, fontWeight: 700, color: msg.tone }}>{msg.head}</div>
@@ -781,8 +1013,8 @@ export function Together({ build }: ScreenProps) {
                 const full = r.dry / BUDGET
                 const hot = SOFT[r.doing.tone]
                 return (
-                  <div key={w} style={{ display: 'grid', gridTemplateColumns: COLS, columnGap: 14, alignItems: 'center', height: 38, padding: '0 10px', borderRadius: 10,
-                    background: hot && r.doing.text !== 'collecting' ? hot : 'transparent', transition: 'background 0.35s', fontSize: 17 }}>
+                  <button key={w} type="button" {...follow('agent', w)} style={{ display: 'grid', gridTemplateColumns: COLS, columnGap: 14, alignItems: 'center', width: '100%', height: 36, padding: '0 10px', borderRadius: 10, border: 0, textAlign: 'left', cursor: 'pointer',
+                    background: hot && r.doing.text !== 'collecting' ? hot : pick?.kind === 'agent' && pick.i === w ? 'var(--panel-2)' : 'transparent', opacity: rowDim(w) ? 0.35 : 1, transition: 'background 0.35s, opacity 0.2s', fontSize: 17 }}>
                     <span className="row" style={{ gap: 10, fontWeight: 600 }}>{badge(w, true)}Agent {w + 1}</span>
                     <span className="mono" style={{ fontSize: 15, color: r.where.startsWith('→') ? 'var(--ink-3)' : 'var(--ink)' }}>{r.where}</span>
                     <span style={{ color: r.doing.tone, fontWeight: hot ? 700 : 400 }}>{r.doing.text}</span>
@@ -794,46 +1026,65 @@ export function Together({ build }: ScreenProps) {
                       <span className="mono" style={{ width: 46, fontSize: 14, color: full >= 0.75 ? 'var(--stuck)' : 'var(--ink-3)' }}>{r.dry}/{BUDGET}</span>
                     </span>
                     <span className="mono" style={{ fontSize: 15, color: r.got > 0 ? 'var(--nectar)' : 'var(--ink-3)' }}>{r.got.toFixed(0)}</span>
-                  </div>
+                  </button>
                 )
               })}
             </div>
             <div style={{ width: 536 }}>
-              <div className="card" style={{ padding: '18px 16px 16px' }}>
+              <div className="card" style={{ padding: '14px 16px' }}>
                 <div className="row" style={{ justifyContent: 'space-between', padding: '0 4px' }}>
                   <span className="pill-k" style={{ fontSize: 12 }}>Services</span>
                   <span style={{ fontSize: 15, color: 'var(--ink-2)' }}><b className="nectar-ink">{opened}</b> of 40 broken into</span>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 56px)', gap: 8, marginTop: 14, justifyContent: 'center' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 56px)', gap: 8, marginTop: 12, justifyContent: 'center' }}>
                   {tr && d && tr.services.map((_, s) => {
-                    const k = TILE[tile(s)]
+                    const st = tile(s)
+                    const k = TILE[st]
                     const w = on.get(s)
                     return (
-                      <div key={s} style={{ height: 40, borderRadius: 9, border: k.border, background: k.bg, position: 'relative', transition: 'background 0.4s, border-color 0.4s',
+                      <button key={s} type="button" {...follow('service', s)} style={{ height: 38, padding: 0, borderRadius: 9, border: k.border, background: k.bg, position: 'relative', cursor: 'pointer',
+                        opacity: tileDim(s) ? 0.3 : 1, boxShadow: pick && !tileDim(s) ? '0 0 0 2px var(--ink)' : 'none', transition: 'background 0.4s, border-color 0.4s, opacity 0.2s, box-shadow 0.2s',
                         display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                         <span className="mono" style={{ fontSize: 13, color: k.ink }}>{svc(s)}</span>
-                        {w !== undefined && <span style={{ position: 'absolute', top: -9, right: -7 }}>{badge(w)}</span>}
-                      </div>
+                        {w !== undefined && <span style={{ position: 'absolute', top: -10, right: -8 }}>{badge(w)}</span>}
+                      </button>
                     )
                   })}
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 16px', marginTop: 16, padding: '0 4px', fontSize: 14, color: 'var(--ink-2)' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 16px', marginTop: 12, padding: '0 4px', fontSize: 14, color: 'var(--ink-2)' }}>
                   {(['locked', 'trying', 'open', 'emptied', 'gaveup'] as Tile[]).map((k) => (
                     <span key={k} className="row" style={{ gap: 7 }}><i style={{ width: 16, height: 13, borderRadius: 4, border: TILE[k].border, background: TILE[k].bg }} />{TILE[k].label}</span>
                   ))}
                 </div>
               </div>
-              <div className="row" style={{ gap: 12, marginTop: 18, fontSize: 15, color: 'var(--ink-3)' }}>
+              <div className="row" style={{ gap: 12, marginTop: 10, fontSize: 15, color: 'var(--ink-3)' }}>
                 <span>goal</span>
                 <div className="p-bar" style={{ flex: 1 }}><i style={{ width: `${100 * (d?.progress[f] ?? 0)}%`, transition: 'width 0.5s linear' }} /></div>
-                <span className="mono">step {f}</span>
+                <span className="mono">{Math.round(100 * (d?.progress[f] ?? 0))}%</span>
               </div>
-              <div className="row" style={{ gap: 12, marginTop: 16 }}>
-                <button className="btn amber" onClick={pl.state === 'playing' ? pl.pause : pl.play} disabled={!d}>
-                  {pl.state === 'playing' ? '❚❚ Pause' : pl.ended ? '↺ Play again' : pl.state === 'paused' ? '▶ Resume' : '▶ Play'}
-                </button>
-                <button className="btn" onClick={pl.stop} disabled={!d || pl.state === 'stopped'}>■ Stop</button>
+              <div style={{ marginTop: 6, height: 48, lineHeight: 1.4, whiteSpace: 'nowrap' }}>
+                <div style={{ fontSize: 17, fontWeight: 700, color: pick ? 'var(--ink)' : 'var(--ink-2)' }}>{story().head}</div>
+                <div style={{ fontSize: 15, color: 'var(--ink-3)' }}>{story().line}</div>
               </div>
+            </div>
+            </div>
+            <div className="row" style={{ gap: 12 }}>
+              <button className="btn amber" style={{ width: 138 }} onClick={pl.state === 'playing' ? pl.pause : pl.play} disabled={!d}>
+                {pl.state === 'playing' ? '❚❚ Pause' : pl.ended ? '↺ Play again' : pl.state === 'paused' ? '▶ Resume' : '▶ Play'}
+              </button>
+              <button className="btn" onClick={pl.stop} disabled={!d || pl.state === 'stopped'}>■ Stop</button>
+              <button className="btn" onClick={() => upcoming && seekTo(upcoming[0].f)} disabled={!upcoming}>Next event</button>
+              <div style={{ position: 'relative', flex: 1, height: 40, marginLeft: 8 }}>
+                {d && moments.map((g) => (
+                  <i key={`${g[0].f}-${g[0].kind}`} aria-hidden style={{ position: 'absolute', top: 0, left: `calc(8px + (100% - 16px) * ${g[0].f / (d.n - 1)} - 2px)`, width: 4, height: 10, borderRadius: 2,
+                    background: say(g).tone, opacity: g[0].f <= f ? 1 : 0.4 }} />
+                ))}
+                {/* blur on release, so the arrow keys go back to changing slides */}
+                <input type="range" aria-label="Step" min={0} max={d ? d.n - 1 : 1} value={f} disabled={!d}
+                  onChange={(e) => seekTo(Number(e.target.value))} onPointerUp={(e) => e.currentTarget.blur()}
+                  style={{ position: 'absolute', left: 0, top: 14, width: '100%', height: 20, margin: 0, accentColor: 'var(--forager)', cursor: 'pointer' }} />
+              </div>
+              <span className="mono" style={{ fontSize: 15, color: 'var(--ink-3)' }}>step {f}/{d ? d.n - 1 : 0}</span>
             </div>
           </motion.div>
         ) : (

@@ -201,3 +201,27 @@ def test_demo_runs_and_captures_flag_with_scripted_brain():
     from ffs.realism.demo_llm import run_demo
     r = run_demo(None, n_services=8, workers=4, seed=11, verbose=False)
     assert r["solved"] and r["ticks"] > 0 and r["decisions"] > 0
+
+
+def test_live_dashboard_networks_make_agents_move():
+    """The seeds the live dashboard cycles through (pagp.tsx LIVE_SEEDS), at the server's defaults."""
+    from ffs.realism.demo_llm import run_demo
+    for regime in ("constant", "diminishing"):
+        for seed in (11, 13, 12, 14):
+            seen = []
+            r = run_demo(None, n_services=16, workers=4, sigma=1.0, regime=regime, seed=seed,
+                         max_ticks=120, verbose=False, emit=seen.append)
+            assert r["solved"] and r["migrations"] >= 3
+            assert sum(e["kind"] == "abandon" for e in seen) == r["migrations"]
+
+
+def test_failed_model_call_is_reported_once():
+    from ffs.realism.demo_llm import run_demo
+
+    class Broken:
+        def batch(self, prompts):
+            raise RuntimeError("model gone")
+
+    seen = []
+    run_demo(Broken(), n_services=8, workers=4, seed=11, verbose=False, emit=seen.append)
+    assert [e["message"] for e in seen if e["kind"] == "fallback"] == ["RuntimeError: model gone"]
