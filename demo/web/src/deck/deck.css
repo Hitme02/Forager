@@ -5,15 +5,15 @@
    green = value left to collect, coral = stuck or failed. */
 
 :root {
-  --void: #080d0b;
-  --stage: #0e1713;
-  --panel: #15211b;
-  --panel-2: #1b2a22;
-  --line: #2a3d33;
-  --line-2: #3b5446;
+  --void: #060a14;
+  --stage: #0b1324;
+  --panel: #121d33;
+  --panel-2: #182742;
+  --line: #263a5c;
+  --line-2: #38527d;
   --ink: #f3f0e4;
-  --ink-2: #c9d0c4;
-  --ink-3: #9aa79d;
+  --ink-2: #c0cde0;
+  --ink-3: #92a3bd;
   --forager: #f5b841;
   --forager-soft: rgba(245, 184, 65, 0.16);
   --timeout: #8fbaf0;
@@ -21,7 +21,7 @@
   --nectar: #6fd39e;
   --stuck: #ff7a66;
   --stuck-soft: rgba(255, 122, 102, 0.18);
-  --lock: #74897d;
+  --lock: #6f83a3;
   --serif: 'Fraunces', Georgia, serif;
   --sans: 'Manrope', system-ui, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, monospace;
@@ -51,7 +51,7 @@ button, input, select { font: inherit; color: inherit; }
   position: absolute; left: 50%; top: 50%; width: 1600px; height: 900px;
   transform-origin: center center; overflow: hidden;
   background:
-    radial-gradient(1200px 700px at 78% 105%, rgba(111, 211, 158, 0.07), transparent 60%),
+    radial-gradient(1200px 700px at 78% 105%, rgba(79, 140, 255, 0.07), transparent 60%),
     radial-gradient(900px 500px at 0% 0%, rgba(245, 184, 65, 0.05), transparent 60%),
     var(--stage);
 }
@@ -126,12 +126,12 @@ svg.net { display: block; overflow: visible; }
 .box { fill: var(--panel); stroke: var(--line-2); stroke-width: 1.5; }
 .box.busy { stroke: var(--ink-3); }
 .box.stuck { stroke: var(--stuck); stroke-width: 2.5; fill: #1d1715; }
-.box.locked { fill: #101915; stroke-dasharray: 5 4; }
+.box.locked { fill: #0d1628; stroke-dasharray: 5 4; }
 .liquid { fill: var(--nectar); opacity: 0.88; }
 .surface { stroke: #b4f2cf; stroke-width: 2; stroke-linecap: round; opacity: 0.9; }
 .unknown { fill: var(--ink-3); font-family: var(--serif); font-weight: 600; opacity: 0.7; }
 .lock rect, .lock path { stroke: var(--ink-3); stroke-width: 2.2; }
-.lock rect { fill: #101915; }
+.lock rect { fill: #0d1628; }
 .lock .hole { fill: var(--ink-3); }
 .flash { fill: none; stroke: var(--nectar); stroke-width: 3; animation: flash 0.5s ease-out forwards; }
 @keyframes flash { from { opacity: 1; } to { opacity: 0; } }
